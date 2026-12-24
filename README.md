@@ -4,6 +4,7 @@ This project uses ArduPilot Copter-4.6.3, which is not included here. From the r
 
     git clone --branch Copter-4.6.3 --recurse-submodules https://github.com/ArduPilot/ardupilot.git airmouse_humble/AirMouse-Pi5-Sim/sitl/ardupilot
 # Roxx_Gazebo_AirMouse
+https://github.com/CSV2005/Roxx_Gazebo_AirMouse/blob/main/csv2005-roxx_gazebo_airmouse-diagram.png
 
 # Roxx_Gazebo_AirMouse_Badge
-
+[![Architecture diagram](https://gitdiagram.com/diagram-badge.svg)](https://gitdiagram.com/csv2005/roxx_gazebo_airmouse?utm_source=readme&utm_medium=badge)
