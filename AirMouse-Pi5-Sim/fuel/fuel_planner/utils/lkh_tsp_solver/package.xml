@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>lkh_tsp_solver</name>
+  <version>0.0.0</version>
+  <description>lkh_tsp_solver</description>
+  <maintainer email="todo@example.com">FUEL Maintainers</maintainer>
+  <license>TODO</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+
+  <depend>fuel_ros2_compat</depend>
+  <depend>rclcpp</depend>
+
+
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

@@ -1,0 +1,14 @@
+ros-humble-ros-base
+ros-humble-pcl-conversions
+ros-humble-cv-bridge
+ros-humble-image-transport
+ros-humble-laser-geometry
+ros-humble-tf2-eigen
+ros-humble-tf2-geometry-msgs
+ros-humble-visualization-msgs
+python3-colcon-common-extensions
+build-essential
+libarmadillo-dev
+libnlopt-cxx-dev
+libpcl-dev
+libopencv-dev

@@ -1,0 +1,150 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: #111214;
+    color: #e8eaed;
+    font-family: var(--font-sans);
+    color-scheme: dark;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Industrial matte-graphite surfaces */
+.gcs-panel {
+  background-color: #181a1d;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.gcs-hud-card {
+  background-color: rgba(22, 24, 28, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+.gcs-recess {
+  background-color: #1e2024;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.gcs-field {
+  background-color: #212328;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+/* Signature backlit LCD telemetry readout */
+.gcs-lcd {
+  background: linear-gradient(180deg, #b8c1c8 0%, #a5afb8 100%);
+  color: #17191d;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+.hazard-stripe-amber {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(245, 158, 11, 0.12),
+    rgba(245, 158, 11, 0.12) 8px,
+    rgba(245, 158, 11, 0.03) 8px,
+    rgba(245, 158, 11, 0.03) 16px
+  );
+}
+
+.hazard-stripe-red {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(239, 68, 68, 0.14),
+    rgba(239, 68, 68, 0.14) 8px,
+    rgba(239, 68, 68, 0.04) 8px,
+    rgba(239, 68, 68, 0.04) 16px
+  );
+}
+
+@keyframes gcsPulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.animate-gcs-pulse {
+  animation: gcsPulse 1.4s ease-in-out infinite;
+}
+
+/* Precision low-profile scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #141619;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2e3239;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3e444e;
+}
+
+/* Range scrubber styling for replay timeline */
+input[type='range'].gcs-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].gcs-slider::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: #282c33;
+}
+
+input[type='range'].gcs-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 13px;
+  width: 13px;
+  border-radius: 999px;
+  background: #8fa8e8;
+  border: 2px solid #141619;
+  margin-top: -4px;
+  box-shadow: 0 0 0 1px rgba(143, 168, 232, 0.45);
+}
+
+input[type='range'].gcs-slider::-moz-range-track {
+  height: 5px;
+  border-radius: 999px;
+  background: #282c33;
+}
+
+input[type='range'].gcs-slider::-moz-range-thumb {
+  height: 13px;
+  width: 13px;
+  border-radius: 999px;
+  background: #8fa8e8;
+  border: 2px solid #141619;
+}

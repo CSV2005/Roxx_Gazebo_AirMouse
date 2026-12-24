@@ -1,0 +1,597 @@
+===== MISSION =====
+2:import sys,os,math,time,json,random,csv,signal
+3:from pathlib import Path
+4:from array import array
+7:import rclpy
+8:import numpy as np
+9:import cv2
+10:from nav_msgs.msg import Odometry,Path as Route,OccupancyGrid
+11:from sensor_msgs.msg import LaserScan,Image
+12:from geometry_msgs.msg import TransformStamped,PoseStamped
+13:from tf2_msgs.msg import TFMessage
+14:from tf2_ros import TransformBroadcaster,StaticTransformBroadcaster
+15:from bspline.msg import Bspline
+16:from link import Vehicle
+17:from world import W,H,MAX,ANGLES,Office,Grid,rot,wrap
+18:from pilot import Tracker
+19:from corridor import Corridor
+20:from feed import emit,camera
+23:from start import start,stop
+25:def yawq(q,a):
+28:class Mission:
+29: def __init__(self,node,v,out):
+31:    self.people={};self.tags=[];self.search_again=GZ_CAMERA;self.reverse_view=False;self.route=Corridor();self.snap=np.zeros(2);self.airtime=None
+33:    t=TransformStamped();t.header.frame_id='base_footprint';t.child_frame_id='laser';t.transform.rotation.w=1.
+35:    camera=TransformStamped();camera.header.frame_id='base_footprint';camera.child_frame_id='depth_optical'
+38:    flow=TransformStamped();flow.header.frame_id='base_footprint';flow.child_frame_id='hflow_down'
+44:    self.scanpub=node.create_publisher(LaserScan,'/scan',5)
+45:    self.gridpub=node.create_publisher(OccupancyGrid,'/sitl/grid',1)
+46:    self.depthpub=node.create_publisher(Image,'/camera/depth',1)
+47:    self.odom=node.create_publisher(Odometry,'/sitl/odom',5)
+48:    self.goal=node.create_publisher(Route,'/waypoint_generator/waypoints',2)
+57: def correction(self,msg):
+59:        if t.header.frame_id=='map' and t.child_frame_id=='odom':
+64: def mapcb(self,msg):
+72:    emit(self.out,'grid',dict(header=dict(frame_id='map'),info=dict(width=a.width,height=a.height,resolution=a.resolution,origin=dict(position=dict(x=a.origin.position.x+.5,y=a.origin.position.y-.5
+73: def capture(self,data):
+76: def flush(self):
+80: def observe(self,now):
+86:    self.pos=rot(self.dyaw)@self.ekf+self.off+BASE+self.snap; self.yaw=wrap(h+self.dyaw)
+87:    self.truth=np.array([(s.lng-1491652300)*.01113195*math.cos(math.radians(-35.363261)),(s.lat+353632610)*.01113195])
+91:    t=TransformStamped();t.header.frame_id='odom';t.header.stamp=stamp;t.child_frame_id='base_footprint'
+94:    o=Odometry();o.header.frame_id='world';o.header.stamp=stamp;o.child_frame_id='base_link'
+101: def scan(self):
+115:    msg=LaserScan();msg.header.stamp=self.stamp;msg.header.frame_id='laser'
+120:    image=Image();image.header.stamp=self.stamp;image.header.frame_id='depth_optical'
+125:        g=OccupancyGrid();g.header.frame_id='world';g.header.stamp=self.stamp
+129: def seen_people(self):
+137: def setpoint(self,now,active):
+157:    for tag in self.tags+self.seen_people():
+175: def record(self,elapsed):
+188:        emit(self.out,'pose',dict(header=dict(frame_id='map'),pose=dict(position=dict(x=self.pos[0]+7.5,y=self.pos[1]+7.5))))
+190: def publish_camera(self):
+197:        self.tags=json.loads((self.out/'tags.json').read_text())['tags']
+200: def status(self,phase):
+201:    emit(self.out,'status',dict(data=json.dumps(dict(missionState=phase,missionSec=round(time.monotonic()-self.airtime,1) if self.airtime else 0,progressPct=round(self.office.coverage()*100,3),sur
+202: def fly(self,procs):
+207:        def due(k,period):
+249:        if trigger and self.office.coverage()==1. and (not GZ_CAMERA or len(self.tags)==6):self.route.returning=True
+261:            self.publish_camera();emit(self.out,'pose',dict(header=dict(frame_id='map'),pose=dict(position=dict(x=self.pos[0]+7.5,y=self.pos[1]+7.5))))
+266: def save(self):
+269:    result=dict(survivors=self.tags,exited=self.route.exited,visited=len(self.route.visited),scans=self.scans,frames=self.frames,slam_maps=self.maps,tf=self.tfcount,
+282:    import subprocess
+===== RVIZ SCRIPT =====
+#!/usr/bin/env bash
+# Opens RViz on the running AirMouse mission (map, scan, drone path, FUEL output).
+# Start "bash run.sh" first. This script changes nothing in the project.
+source /opt/ros/humble/setup.bash
+
+# mission.py picks a random ROS_DOMAIN_ID every run, so read it from the running FUEL node.
+echo "Looking for the running FUEL node..."
+pid=""
+for _ in $(seq 60); do
+    pid=$(pgrep -n -f 'lib/exploration_manager/exploration_node') && break
+    sleep 1
+done
+[ -n "$pid" ] || { echo "FUEL is not running. Start 'bash run.sh' first."; exit 1; }
+domain=$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^ROS_DOMAIN_ID=//p')
+[ -n "$domain" ] || { echo "Could not read the mission's ROS_DOMAIN_ID."; exit 1; }
+export ROS_DOMAIN_ID=$domain ROS_LOCALHOST_ONLY=1
+echo "Mission is on ROS_DOMAIN_ID=$domain"
+
+# FUEL and the drone use "world"; SLAM uses "map". mission.py shifts between them by the
+# launch point plus a drift correction that changes in flight, so track that shift live:
+#   shift = (drone position in world) - (drone position in map)
+aligner=$(mktemp)
+cat > "$aligner" <<'ALIGN'
+import rclpy
+from rclpy.time import Time
+from nav_msgs.msg import Odometry
+from geometry_msgs.msg import TransformStamped
+from tf2_ros import Buffer, TransformListener, TransformBroadcaster, TransformException
+rclpy.init()
+node = rclpy.create_node('world_map_aligner')
+buf = Buffer()
+listener = TransformListener(buf, node)
+out = TransformBroadcaster(node)
+def odom(msg):
+    try:
+        m = buf.lookup_transform('map', 'base_footprint', Time()).transform.translation
+    except TransformException:
+        return
+    t = TransformStamped()
+    t.header.stamp = msg.header.stamp
+    t.header.frame_id = 'world'
+    t.child_frame_id = 'map'
+    t.transform.translation.x = msg.pose.pose.position.x - m.x
+    t.transform.translation.y = msg.pose.pose.position.y - m.y
+    t.transform.rotation.w = 1.0
+    out.sendTransform(t)
+node.create_subscription(Odometry, '/sitl/odom', odom, 10)
+try:
+    rclpy.spin(node)
+except KeyboardInterrupt:
+    pass
+ALIGN
+/usr/bin/python3 "$aligner" &
+alignpid=$!
+trap 'kill $alignpid 2>/dev/null; rm -f "$aligner"' EXIT
+
+/usr/bin/python3 - <<'PY' || exit 1
+import json, os, time, rclpy
+KINDS = {'nav_msgs/msg/OccupancyGrid':'Map', 'sensor_msgs/msg/LaserScan':'LaserScan',
+ 'sensor_msgs/msg/PointCloud2':'PointCloud2', 'visualization_msgs/msg/Marker':'Marker',
+ 'visualization_msgs/msg/MarkerArray':'MarkerArray', 'nav_msgs/msg/Path':'Path',
+ 'nav_msgs/msg/Odometry':'Odometry'}
+rclpy.init()
+node = rclpy.create_node('rviz_setup')
+def spin(seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        rclpy.spin_once(node, timeout_sec=0.1)
+for _ in range(30):
+    spin(2)
+    if node.get_publishers_info_by_topic('/sitl/grid'):
+        break
+spin(3)
+def show(kind, name, enabled=True, **extra):
+    return dict({'Class':'rviz_default_plugins/'+kind, 'Name':name, 'Enabled':enabled, 'Value':enabled}, **extra)
+displays = [show('Grid','Grid'), show('TF','TF', False)]
+for topic, types in sorted(node.get_topic_names_and_types()):
+    kind = KINDS.get(types[0])
+    pubs = node.get_publishers_info_by_topic(topic)
+    if not kind or not pubs:
+        continue
+    print('  adding', topic)
+    q = pubs[0].qos_profile
+    qos = {'Value':topic, 'Depth':10,
+     'Reliability Policy':'Reliable' if q.reliability.name=='RELIABLE' else 'Best Effort',
+     'Durability Policy':'Transient Local' if q.durability.name=='TRANSIENT_LOCAL' else 'Volatile'}
+    # Hidden by default: SLAM's drifting map and pose graph, and bulky FUEL layers.
+    hidden = topic == '/map' or any(w in topic for w in
+        ('slam_toolbox','waypoint_generator','inflate','unknown','esdf','update_range'))
+    d = show(kind, topic, not hidden, Topic=qos)
+    if kind == 'Map':
+        d.update({'Update Topic':{'Value':topic+'_updates'}, 'Draw Behind':True, 'Alpha':0.7})
+    if kind == 'LaserScan':
+        d.update({'Size (m)':0.06, 'Style':'Flat Squares', 'Color Transformer':'FlatColor', 'Color':'255; 0; 0'})
+    if kind == 'PointCloud2':
+        d.update({'Size (m)':0.1, 'Style':'Boxes'})
+    if kind == 'Odometry':
+        d.update({'Keep':3000, 'Position Tolerance':0.15, 'Covariance':{'Value':False},
+                  'Shape':{'Value':'Arrow', 'Color':'0; 255; 0', 'Shaft Length':0.15, 'Shaft Radius':0.04,
+                           'Head Length':0.1, 'Head Radius':0.08}})
+    displays.append(d)
+config = {'Panels':[{'Class':'rviz_common/Displays','Name':'Displays'}],
+ 'Visualization Manager':{'Displays':displays, 'Global Options':{'Fixed Frame':'world'},
+ 'Tools':[{'Class':'rviz_default_plugins/MoveCamera'}],
+ 'Views':{'Current':{'Class':'rviz_default_plugins/TopDownOrtho','Name':'Current View','Scale':45}}}}
+with open(os.path.expanduser('~/airmouse_map.rviz'),'w') as f:
+    json.dump(config, f, indent=2)
+node.destroy_node()
+rclpy.shutdown()
+PY
+
+rviz2 -d ~/airmouse_map.rviz
+===== RVIZ CONFIGS =====
+--- ./fuel/uav_simulator/Utils/rviz_plugins/config/rviz_config.rviz
+2:  - Class: rviz_common/Tool Properties
+6:  - Class: rviz_common/Tool Properties
+10:  - Class: rviz_common/Displays
+28:  - Class: rviz_common/Views
+34:  Class: ""
+36:    - Class: rviz_common/Group
+40:          Class: rviz_default_plugins/Grid
+54:          Reference Frame: <Fixed Frame>
+56:        - Class: rviz_default_plugins/Axes
+61:          Reference Frame: <Fixed Frame>
+65:    - Class: rviz_common/Group
+67:        - Class: rviz_default_plugins/Marker
+78:          Class: rviz_default_plugins/Pose
+89:        - Class: rviz_default_plugins/Marker
+99:          Class: rviz_default_plugins/Path
+111:        - Class: rviz_default_plugins/Marker
+121:    - Class: rviz_common/Group
+123:        - Class: rviz_default_plugins/Marker
+134:          Class: rviz_default_plugins/Pose
+145:        - Class: rviz_default_plugins/Marker
+155:          Class: rviz_default_plugins/Path
+167:        - Class: rviz_default_plugins/Marker
+177:    - Class: rviz_common/Group
+181:          Class: rviz_default_plugins/Path
+195:          Class: rviz_default_plugins/Path
+209:          Class: rviz_default_plugins/Path
+223:    - Class: rviz_common/Group
+233:          Class: rviz/PointCloud
+251:          Use Fixed Frame: true
+262:          Class: rviz/PointCloud
+280:          Use Fixed Frame: true
+283:        - Class: rviz_default_plugins/Marker
+299:          Class: rviz/PointCloud
+317:          Use Fixed Frame: true
+328:          Class: rviz/PointCloud
+346:          Use Fixed Frame: true
+357:          Class: rviz/PointCloud
+375:          Use Fixed Frame: true
+378:        - Class: rviz_default_plugins/Marker
+386:        - Class: rviz_default_plugins/Marker
+394:        - Class: rviz_default_plugins/Marker
+404:    - Class: rviz_common/Group
+407:          Class: rviz_plugins/ProbMapDisplay
+421:          Class: rviz/PointCloud
+439:          Use Fixed Frame: true
+450:          Class: rviz_default_plugins/LaserScan
+468:          Use Fixed Frame: true
+479:          Class: rviz_default_plugins/LaserScan
+497:          Use Fixed Frame: true
+508:          Class: rviz/PointCloud
+526:          Use Fixed Frame: true
+531:          Class: rviz_default_plugins/Path
+544:          Class: rviz_default_plugins/PoseArray
+552:    - Class: rviz_common/Group
+554:        - Class: rviz_default_plugins/Marker
+562:        - Class: rviz_default_plugins/Marker
+570:        - Class: rviz_default_plugins/Marker
+580:    - Class: rviz_common/Group
+583:          Class: rviz_plugins/AerialMapDisplay
+589:        - Class: rviz_common/Group
+591:            - Class: rviz_default_plugins/Marker
+602:              Class: rviz_default_plugins/Pose
+613:            - Class: rviz_default_plugins/Marker
+623:              Class: rviz_default_plugins/Path
+635:            - Class: rviz_default_plugins/Marker
+645:        - Class: rviz_common/Group
+647:            - Class: rviz_default_plugins/Marker
+658:              Class: rviz_default_plugins/Pose
+669:            - Class: rviz_default_plugins/Marker
+679:              Class: rviz_default_plugins/Path
+691:            - Class: rviz_default_plugins/Marker
+707:              Class: rviz/PointCloud
+725:              Use Fixed Frame: true
+730:        - Class: rviz_common/Group
+732:            - Class: rviz_default_plugins/Marker
+743:              Class: rviz_default_plugins/Pose
+754:            - Class: rviz_default_plugins/Marker
+764:              Class: rviz_default_plugins/Path
+776:            - Class: rviz_default_plugins/Marker
+786:        - Class: rviz_common/Group
+788:            - Class: rviz_default_plugins/Marker
+799:              Class: rviz_default_plugins/Pose
+810:            - Class: rviz_default_plugins/Marker
+820:              Class: rviz_default_plugins/Path
+832:            - Class: rviz_default_plugins/Marker
+840:            - Class: rviz_default_plugins/Marker
+848:            - Class: rviz_default_plugins/Marker
+856:            - Class: rviz_default_plugins/Marker
+864:            - Class: rviz_plugins/MultiProbMapDisplay
+878:              Class: rviz/PointCloud
+896:              Use Fixed Frame: true
+901:              Class: rviz_default_plugins/Range
+908:            - Class: rviz_default_plugins/Marker
+918:        - Class: rviz_common/Group
+920:            - Class: rviz_common/Group
+922:                - Class: rviz_default_plugins/Marker
+933:                  Class: rviz_default_plugins/Pose
+944:                - Class: rviz_default_plugins/Marker
+954:                  Class: rviz_default_plugins/Path
+974:                  Class: rviz/PointCloud
+992:                  Use Fixed Frame: true
+996:                  Class: rviz_default_plugins/PoseArray
+1004:            - Class: rviz_common/Group
+1006:                - Class: rviz_default_plugins/Marker
+1017:                  Class: rviz_default_plugins/Pose
+1028:                - Class: rviz_default_plugins/Marker
+1038:                  Class: rviz_default_plugins/Path
+1058:                  Class: rviz/PointCloud
+1076:                  Use Fixed Frame: true
+1080:                  Class: rviz_default_plugins/PoseArray
+1088:            - Class: rviz_common/Group
+1090:                - Class: rviz_default_plugins/Marker
+1101:                  Class: rviz_default_plugins/Pose
+1112:                - Class: rviz_default_plugins/Marker
+1122:                  Class: rviz_default_plugins/Path
+1136:            - Class: rviz_common/Group
+1138:                - Class: rviz_default_plugins/Marker
+1149:                  Class: rviz_default_plugins/Pose
+1160:                - Class: rviz_default_plugins/Marker
+1170:                  Class: rviz_default_plugins/Path
+1188:    - Class: rviz_default_plugins/Marker
+1199:    Fixed Frame: map
+1203:    - Class: rviz_default_plugins/MoveCamera
+1204:    - Class: rviz_plugins/Goal3DTool
+1206:    - Class: rviz_default_plugins/SetInitialPose
+1211:      Class: rviz_default_plugins/Orbit
+1225:      Target Frame: <Fixed Frame>
+--- ./fuel/uav_simulator/so3_quadrotor_simulator/config/rviz.rviz
+2:  - Class: rviz_common/Displays
+11:  - Class: rviz_common/Selection
+13:  - Class: rviz_common/Tool Properties
+21:  - Class: rviz_common/Views
+26:  - Class: rviz_common/Time
+32:  Class: ""
+36:      Class: rviz_default_plugins/Grid
+50:      Reference Frame: <Fixed Frame>
+52:    - Class: rviz_default_plugins/Marker
+62:      Class: rviz_default_plugins/Path
+86:      Class: rviz_default_plugins/Pose
+98:    - Class: rviz_default_plugins/Marker
+108:      Class: rviz_default_plugins/Path
+129:    - Class: rviz_default_plugins/Axes
+134:      Reference Frame: <Fixed Frame>
+140:    Fixed Frame: world
+144:    - Class: rviz_default_plugins/Interact
+146:    - Class: rviz_default_plugins/MoveCamera
+147:    - Class: rviz_default_plugins/Select
+148:    - Class: rviz_default_plugins/FocusCamera
+149:    - Class: rviz_default_plugins/Measure
+150:    - Class: rviz_default_plugins/SetInitialPose
+152:    - Class: rviz_default_plugins/SetGoal
+154:    - Class: rviz_default_plugins/PublishPoint
+160:      Class: rviz_default_plugins/Orbit
+177:      Target Frame: <Fixed Frame>
+--- ./fuel/install/plan_manage/share/plan_manage/config/traj.rviz
+2:  - Class: rviz_common/Displays
+23:  - Class: rviz_common/Selection
+25:  - Class: rviz_common/Tool Properties
+31:  - Class: rviz_common/Views
+36:  - Class: rviz_common/Time
+42:  Class: ""
+44:    - Class: rviz_default_plugins/Axes
+49:      Reference Frame: <Fixed Frame>
+53:      Class: rviz_default_plugins/Grid
+67:      Reference Frame: <Fixed Frame>
+69:    - Class: rviz_common/Group
+71:        - Class: rviz_default_plugins/Marker
+82:            Value: /planning_vis/trajectory
+84:        - Class: rviz_default_plugins/MarkerArray
+94:            Value: /planning_vis/trajectory_array
+96:        - Class: rviz_default_plugins/Marker
+107:            Value: /planning_vis/yaw
+109:        - Class: rviz_default_plugins/Marker
+120:            Value: /planning_vis/topo_path
+122:        - Class: rviz_default_plugins/Marker
+133:            Value: /planning/travel_traj
+135:        - Class: rviz_default_plugins/Marker
+146:            Value: /planning/position_cmd_vis
+148:        - Class: rviz_default_plugins/MarkerArray
+158:            Value: /planning/position_cmd_vis_array
+162:    - Class: rviz_common/Group
+164:        - Class: rviz_default_plugins/Marker
+175:            Value: /planning_vis/frontier
+177:        - Class: rviz_default_plugins/MarkerArray
+187:            Value: /planning_vis/frontier_array
+189:        - Class: rviz_default_plugins/Marker
+200:            Value: /planning_vis/viewpoints
+202:        - Class: rviz_default_plugins/MarkerArray
+212:            Value: /planning_vis/viewpoints_array
+214:        - Class: rviz_default_plugins/Marker
+225:            Value: /heading_planner/box
+227:        - Class: rviz_default_plugins/Marker
+238:            Value: /planning_vis/visib_constraint
+240:        - Class: rviz_default_plugins/Image
+252:            Value: /pcl_render_node/depth
+256:    - Class: rviz_common/Group
+266:          Class: rviz_default_plugins/PointCloud2
+288:            Value: /sdf_map/occupancy_local
+289:          Use Fixed Frame: true
+300:          Class: rviz_default_plugins/PointCloud2
+322:            Value: /sdf_map/occupancy_all
+323:          Use Fixed Frame: true
+334:          Class: rviz_default_plugins/PointCloud2
+356:            Value: /sdf_map/occupancy_local_inflate
+357:          Use Fixed Frame: true
+368:          Class: rviz_default_plugins/PointCloud2
+390:            Value: /sdf_map/unknown
+391:          Use Fixed Frame: true
+402:          Class: rviz_default_plugins/PointCloud2
+424:            Value: /sdf_map/esdf
+425:          Use Fixed Frame: true
+428:        - Class: rviz_default_plugins/Marker
+449:          Class: rviz_default_plugins/PointCloud2
+471:            Value: /sdf_map/depth_cloud
+472:          Use Fixed Frame: true
+477:    - Class: rviz_common/Group
+487:          Class: rviz_default_plugins/PointCloud2
+509:            Value: /laser_cloud_surround
+510:          Use Fixed Frame: true
+515:    - Class: rviz_common/Group
+525:          Class: rviz_default_plugins/PointCloud2
+547:            Value: /map_generator/global_cloud
+548:          Use Fixed Frame: true
+551:        - Class: rviz_default_plugins/Marker
+562:            Value: /odom_visualization/robot
+566:    - Class: rviz_common/Group
+568:        - Class: rviz_default_plugins/MarkerArray
+578:            Value: /vins_estimator/camera_pose_visual
+583:          Class: rviz_default_plugins/Pose
+598:            Value: /pcl_render_node/camera_pose
+601:          Class: rviz_default_plugins/Odometry
+637:            Value: /uart_odom/out_odom
+642:          Class: rviz_default_plugins/Pose
+657:            Value: /Robot_1/pose
+669:      Class: rviz_default_plugins/PointCloud2
+691:        Value: /sdf_map/depth_cloud
+692:      Use Fixed Frame: true
+703:      Class: rviz_default_plugins/PointCloud2
+725:        Value: /firefly/nbvPlanner/octomap_pcl
+726:      Use Fixed Frame: true
+732:      Class: rviz_default_plugins/Pose
+747:        Value: /vins_estimator/camera_pose
+749:    - Class: rviz_default_plugins/Image
+761:        Value: /pcl_render_node/depth
+763:    - Class: rviz_default_plugins/Marker
+784:      Class: rviz_default_plugins/PointCloud2
+806:        Value: /map_generator/click_map
+807:      Use Fixed Frame: true
+813:    Fixed Frame: world
+817:    - Class: rviz_default_plugins/Interact
+819:    - Class: rviz_default_plugins/Select
+820:    - Class: rviz_default_plugins/FocusCamera
+821:    - Class: rviz_default_plugins/Measure
+823:    - Class: rviz_default_plugins/SetInitialPose
+832:        Value: /initialpose
+833:    - Class: rviz_default_plugins/SetGoal
+839:        Value: /move_base_simple/goal
+840:    - Class: rviz_default_plugins/PublishPoint
+847:        Value: /clicked_point
+850:      Class: rviz_default_plugins/TF
+854:      Class: rviz_default_plugins/Orbit
+871:      Target Frame: <Fixed Frame>
+875:      - Class: rviz_default_plugins/ThirdPersonFollower
+892:        Target Frame: <Fixed Frame>
+896:        Class: rviz_default_plugins/TopDownOrtho
+906:        Target Frame: <Fixed Frame>
+--- ./fuel/install/so3_quadrotor_simulator/share/so3_quadrotor_simulator/config/rviz.rviz
+2:  - Class: rviz_common/Displays
+11:  - Class: rviz_common/Selection
+13:  - Class: rviz_common/Tool Properties
+21:  - Class: rviz_common/Views
+26:  - Class: rviz_common/Time
+32:  Class: ""
+36:      Class: rviz_default_plugins/Grid
+50:      Reference Frame: <Fixed Frame>
+52:    - Class: rviz_default_plugins/Marker
+62:      Class: rviz_default_plugins/Path
+86:      Class: rviz_default_plugins/Pose
+98:    - Class: rviz_default_plugins/Marker
+108:      Class: rviz_default_plugins/Path
+129:    - Class: rviz_default_plugins/Axes
+134:      Reference Frame: <Fixed Frame>
+140:    Fixed Frame: world
+144:    - Class: rviz_default_plugins/Interact
+146:    - Class: rviz_default_plugins/MoveCamera
+147:    - Class: rviz_default_plugins/Select
+148:    - Class: rviz_default_plugins/FocusCamera
+149:    - Class: rviz_default_plugins/Measure
+150:    - Class: rviz_default_plugins/SetInitialPose
+152:    - Class: rviz_default_plugins/SetGoal
+154:    - Class: rviz_default_plugins/PublishPoint
+160:      Class: rviz_default_plugins/Orbit
+177:      Target Frame: <Fixed Frame>
+--- ./fuel/fuel_planner/plan_manage/config/traj.rviz
+2:  - Class: rviz_common/Displays
+23:  - Class: rviz_common/Selection
+25:  - Class: rviz_common/Tool Properties
+31:  - Class: rviz_common/Views
+36:  - Class: rviz_common/Time
+42:  Class: ""
+44:    - Class: rviz_default_plugins/Axes
+49:      Reference Frame: <Fixed Frame>
+53:      Class: rviz_default_plugins/Grid
+67:      Reference Frame: <Fixed Frame>
+69:    - Class: rviz_common/Group
+71:        - Class: rviz_default_plugins/Marker
+82:            Value: /planning_vis/trajectory
+84:        - Class: rviz_default_plugins/MarkerArray
+94:            Value: /planning_vis/trajectory_array
+96:        - Class: rviz_default_plugins/Marker
+107:            Value: /planning_vis/yaw
+109:        - Class: rviz_default_plugins/Marker
+120:            Value: /planning_vis/topo_path
+122:        - Class: rviz_default_plugins/Marker
+133:            Value: /planning/travel_traj
+135:        - Class: rviz_default_plugins/Marker
+146:            Value: /planning/position_cmd_vis
+148:        - Class: rviz_default_plugins/MarkerArray
+158:            Value: /planning/position_cmd_vis_array
+162:    - Class: rviz_common/Group
+164:        - Class: rviz_default_plugins/Marker
+175:            Value: /planning_vis/frontier
+177:        - Class: rviz_default_plugins/MarkerArray
+187:            Value: /planning_vis/frontier_array
+189:        - Class: rviz_default_plugins/Marker
+200:            Value: /planning_vis/viewpoints
+202:        - Class: rviz_default_plugins/MarkerArray
+212:            Value: /planning_vis/viewpoints_array
+214:        - Class: rviz_default_plugins/Marker
+225:            Value: /heading_planner/box
+227:        - Class: rviz_default_plugins/Marker
+238:            Value: /planning_vis/visib_constraint
+240:        - Class: rviz_default_plugins/Image
+252:            Value: /pcl_render_node/depth
+256:    - Class: rviz_common/Group
+266:          Class: rviz_default_plugins/PointCloud2
+288:            Value: /sdf_map/occupancy_local
+289:          Use Fixed Frame: true
+300:          Class: rviz_default_plugins/PointCloud2
+322:            Value: /sdf_map/occupancy_all
+323:          Use Fixed Frame: true
+334:          Class: rviz_default_plugins/PointCloud2
+356:            Value: /sdf_map/occupancy_local_inflate
+357:          Use Fixed Frame: true
+368:          Class: rviz_default_plugins/PointCloud2
+390:            Value: /sdf_map/unknown
+391:          Use Fixed Frame: true
+402:          Class: rviz_default_plugins/PointCloud2
+424:            Value: /sdf_map/esdf
+425:          Use Fixed Frame: true
+428:        - Class: rviz_default_plugins/Marker
+449:          Class: rviz_default_plugins/PointCloud2
+471:            Value: /sdf_map/depth_cloud
+472:          Use Fixed Frame: true
+477:    - Class: rviz_common/Group
+487:          Class: rviz_default_plugins/PointCloud2
+509:            Value: /laser_cloud_surround
+510:          Use Fixed Frame: true
+515:    - Class: rviz_common/Group
+525:          Class: rviz_default_plugins/PointCloud2
+547:            Value: /map_generator/global_cloud
+548:          Use Fixed Frame: true
+551:        - Class: rviz_default_plugins/Marker
+562:            Value: /odom_visualization/robot
+566:    - Class: rviz_common/Group
+568:        - Class: rviz_default_plugins/MarkerArray
+578:            Value: /vins_estimator/camera_pose_visual
+583:          Class: rviz_default_plugins/Pose
+598:            Value: /pcl_render_node/camera_pose
+601:          Class: rviz_default_plugins/Odometry
+637:            Value: /uart_odom/out_odom
+642:          Class: rviz_default_plugins/Pose
+657:            Value: /Robot_1/pose
+669:      Class: rviz_default_plugins/PointCloud2
+691:        Value: /sdf_map/depth_cloud
+692:      Use Fixed Frame: true
+703:      Class: rviz_default_plugins/PointCloud2
+725:        Value: /firefly/nbvPlanner/octomap_pcl
+726:      Use Fixed Frame: true
+732:      Class: rviz_default_plugins/Pose
+747:        Value: /vins_estimator/camera_pose
+749:    - Class: rviz_default_plugins/Image
+761:        Value: /pcl_render_node/depth
+763:    - Class: rviz_default_plugins/Marker
+784:      Class: rviz_default_plugins/PointCloud2
+806:        Value: /map_generator/click_map
+807:      Use Fixed Frame: true
+813:    Fixed Frame: world
+817:    - Class: rviz_default_plugins/Interact
+819:    - Class: rviz_default_plugins/Select
+820:    - Class: rviz_default_plugins/FocusCamera
+821:    - Class: rviz_default_plugins/Measure
+823:    - Class: rviz_default_plugins/SetInitialPose
+832:        Value: /initialpose
+833:    - Class: rviz_default_plugins/SetGoal
+839:        Value: /move_base_simple/goal
+840:    - Class: rviz_default_plugins/PublishPoint
+847:        Value: /clicked_point
+850:      Class: rviz_default_plugins/TF
+854:      Class: rviz_default_plugins/Orbit
+871:      Target Frame: <Fixed Frame>
+875:      - Class: rviz_default_plugins/ThirdPersonFollower
+892:        Target Frame: <Fixed Frame>
+896:        Class: rviz_default_plugins/TopDownOrtho
+906:        Target Frame: <Fixed Frame>
+--- /home/dsu-cscl5-36/airmouse.rviz
+2:  - Class: rviz_common/Displays
+10:  Class: ""
+14:      Class: rviz_default_plugins/Grid
+28:      Reference Frame: <Fixed Frame>
+30:    - Class: rviz_default_plugins/TF
+44:    - Class: rviz_default_plugins/Image
+56:        Value: /oak/depth_image
+58:    - Class: rviz_default_plugins/Image
+70:        Value: /oak/image
+75:    Fixed Frame: map
+79:    - Class: rviz_default_plugins/MoveCamera
+82:      Class: rviz_default_plugins/TF
+87:      Class: rviz_default_plugins/TopDownOrtho
+97:      Target Frame: <Fixed Frame>

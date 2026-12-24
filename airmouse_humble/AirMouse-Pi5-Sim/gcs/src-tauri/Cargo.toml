@@ -1,0 +1,24 @@
+[package]
+name = "airmouse-gcs"
+version = "2.0.0"
+description = "AirMouse GCS — NIDAR 2026-27 Ground Control Station (Team Roxx Air Vehicles)"
+authors = ["Team Roxx Air Vehicles"]
+edition = "2021"
+
+[lib]
+name = "airmouse_gcs_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+mavlink = { version = "0.21", default-features = false, features = ["std", "tokio", "dialect-ardupilotmega", "transport-direct-serial", "transport-udp", "serde"] }
+serialport = "4"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ssh2 = { version = "0.9", features = ["vendored-openssl"] }

@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.8)
+project(cmake_utils)
+find_package(ament_cmake REQUIRED)
+install(DIRECTORY cmake/ cmake_modules/ DESTINATION share/${PROJECT_NAME}/cmake OPTIONAL)
+ament_package()

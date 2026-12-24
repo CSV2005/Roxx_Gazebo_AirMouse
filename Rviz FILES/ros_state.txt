@@ -1,0 +1,19 @@
+/gz_rgbd_receiver
+/ros_gz_bridge
+/rviz
+/transform_listener_impl_59e4330d15d0
+/oak/depth_image [sensor_msgs/msg/Image]
+/oak/image [sensor_msgs/msg/Image]
+/parameter_events [rcl_interfaces/msg/ParameterEvent]
+/rosout [rcl_interfaces/msg/Log]
+/tf [tf2_msgs/msg/TFMessage]
+/tf_static [tf2_msgs/msg/TFMessage]
+/usr/libexec/xdg-permission-store
+gz sim -s -r --headless-rendering /home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/fuel/scripts/annex5/gazebo/maze.sdf
+/home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/.venv/bin/python -u /home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/fuel/scripts/annex5/mission.py /home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/sitl/arducopter /home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/sitl/copter.parm /home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/runs/20261223-140237-59038
+/usr/bin/python3 /opt/ros/humble/bin/ros2 launch slam_toolbox online_async_launch.py use_sim_time:=false slam_params_file:=/home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/runs/20261223-140237-59038/slam.yaml
+/usr/bin/python3 /opt/ros/humble/bin/ros2 launch /home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/fuel/scripts/annex5/maze.launch.py office_grid:=true map_size_x_:=22.0 map_size_y_:=34.0 map_size_z_:=4.0 box_min_x:=-9.0 box_min_y:=-16.0 box_min_z:=0.65 box_max_x:=9.0 box_max_y:=16.0 box_max_z:=1.85 odometry_topic:=/sitl/odom sensor_pose_topic:=/camera/pose depth_topic:=/camera/depth cloud_topic:=/sitl/cloud cx:=80.0 cy:=60.0 fx:=97.0 fy:=97.0 max_vel:=1.1 max_acc:=1.2
+/opt/ros/humble/lib/slam_toolbox/async_slam_toolbox_node --ros-args -r __node:=slam_toolbox --params-file /home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/runs/20261223-140237-59038/slam.yaml --params-file /tmp/launch_params_dk_8u7oh
+/home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/fuel/install/exploration_manager/lib/exploration_manager/exploration_node --ros-args -r __node:=exploration_node --params-file /tmp/launch_params_mook5plh -r /odom_world:=/sitl/odom -r /map_ros/pose:=/camera/pose -r /map_ros/depth:=/camera/depth -r /map_ros/cloud:=/sitl/cloud
+/home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/.venv/bin/python /home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/fuel/scripts/annex5/gazebo/camera_node.py /home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/runs/20261223-140237-59038
+/home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/sitl/arducopter -S -w -M quad:frame.json -O -35.363261,149.165230,584,90 --serial0 udpclient:127.0.0.1:34598 --serial1 none --serial2 none --defaults /home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/sitl/copter.parm,/home/dsu-cscl5-36/airmouse_humble/AirMouse-Pi5-Sim/fuel/scripts/annex5/indoor.parm

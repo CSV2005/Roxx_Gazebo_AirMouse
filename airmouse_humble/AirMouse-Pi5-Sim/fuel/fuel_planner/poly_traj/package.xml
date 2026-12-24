@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>poly_traj</name>
+  <version>0.0.0</version>
+  <description>poly_traj</description>
+  <maintainer email="todo@example.com">FUEL Maintainers</maintainer>
+  <license>TODO</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+
+  <depend>fuel_ros2_compat</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>rclcpp</depend>
+  <depend>std_msgs</depend>
+  <depend>visualization_msgs</depend>
+
+
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

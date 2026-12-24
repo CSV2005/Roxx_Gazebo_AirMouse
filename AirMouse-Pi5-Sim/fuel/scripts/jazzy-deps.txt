@@ -1,0 +1,14 @@
+ros-jazzy-ros-base
+ros-jazzy-pcl-conversions
+ros-jazzy-cv-bridge
+ros-jazzy-image-transport
+ros-jazzy-laser-geometry
+ros-jazzy-tf2-eigen
+ros-jazzy-tf2-geometry-msgs
+ros-jazzy-visualization-msgs
+python3-colcon-common-extensions
+build-essential
+libarmadillo-dev
+libnlopt-cxx-dev
+libpcl-dev
+libopencv-dev
